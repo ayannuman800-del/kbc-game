@@ -1,6 +1,55 @@
-from flask import Flask, render_template_string
+from flask import Flask, request, jsonify, render_template_string
+import random
+import json
+import os
+import google.generativeai as genai
 
 app = Flask(__name__)
+
+# --- GEMINI AI CONFIGURATION ---
+# (Aapki API key yahan add hai)
+genai.configure(api_key=os.environ.get("GEMINI_API_KEY", "AQ.Ab8RN6LOXRDy_5TcYm41Cgw8f_9x9qoqFTwZRnlewAbh1Cqyiw"))
+
+# --- DATABASE (Memory based for instant play) ---
+users = {
+    "player1": {"coins": 500, "tickets": 1, "lifelines": {"5050": 1, "audience": 1, "phone": 1, "flip": 1}}
+}
+
+active_answers = {}
+
+# --- PRO QUESTION BANK ---
+REAL_QUESTIONS = [
+    {"q": "Bharat ki rajdhani kya hai?", "correct": "New Delhi", "wrong": ["Mumbai", "Kolkata", "Chennai"]},
+    {"q": "Sabse bada mahasagar kaunsa hai?", "correct": "Pacific Ocean", "wrong": ["Atlantic Ocean", "Indian Ocean", "Arctic Ocean"]},
+    {"q": "Pani ka rasayanik sutra kya hai?", "correct": "H2O", "wrong": ["CO2", "O2", "NaCl"]},
+    {"q": "HTML ka full form kya hai?", "correct": "Hyper Text Markup Language", "wrong": ["High Text Language", "Hyper Tabular", "Home Tool"]},
+    {"q": "Bharat ko azaadi kab mili?", "correct": "1947", "wrong": ["1945", "1950", "1942"]},
+    {"q": "Duniya ka sabse uncha parvat kaunsa hai?", "correct": "Mount Everest", "wrong": ["K2", "Kanchenjunga", "Makalu"]},
+    {"q": "Sabse tez daudne wala jaanwar kaunsa hai?", "correct": "Cheetah", "wrong": ["Sher", "Ghoda", "Kutta"]},
+    {"q": "Maanav sharir mein kitni haddiyan hoti hain?", "correct": "206", "wrong": ["200", "210", "250"]},
+    {"q": "Surya se sabse nazdeek grah kaunsa hai?", "correct": "Mercury", "wrong": ["Earth", "Venus", "Mars"]},
+    {"q": "Taj Mahal kis sheher mein hai?", "correct": "Agra", "wrong": ["Delhi", "Jaipur", "Lucknow"]},
+    {"q": "1 KB mein kitne Bytes hote hain?", "correct": "1024", "wrong": ["1000", "512", "2048"]},
+    {"q": "Bijli ka aavishkar kisne kiya?", "correct": "Benjamin Franklin", "wrong": ["Newton", "Nikola Tesla", "Einstein"]}
+]
+
+def prepare_questions(num=15):
+    pool = []
+    for q_data in REAL_QUESTIONS:
+        opts = [q_data['correct']] + q_data['wrong']
+        random.shuffle(opts)
+        ans_idx = opts.index(q_data['correct'])
+        pool.append({"q": q_data['q'], "options": opts, "ans": ans_idx})
+    
+    # Add dynamic math to ensure enough questions
+    for _ in range(5):
+        a, b = random.randint(10, 99), random.randint(10, 99)
+        ans = a + b
+        opts = [str(ans), str(ans+random.randint(1,10)), str(ans-random.randint(1,10)), str(ans+20)]
+        random.shuffle(opts)
+        pool.append({"q": f"Calculate: {a} + {b} = ?", "options": opts, "ans": opts.index(str(ans))})
+        
+    return random.sample(pool, min(num, len(pool)))
 
 HTML_CODE = """
 <!DOCTYPE html>
@@ -8,459 +57,431 @@ HTML_CODE = """
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Groww Pro | Ultimate Paper Trading</title>
-    
+    <title>KBC Pro Max</title>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Teko:wght@400;600;700&family=Inter:wght@400;600&display=swap');
         
-        :root {
-            --bg-main: #0f172a;
-            --bg-card: #1e293b;
-            --bg-hover: #334155;
-            --text-main: #f8fafc;
-            --text-muted: #94a3b8;
-            --green: #10b981;
-            --red: #ef4444;
-            --primary: #3b82f6;
-        }
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+        body { background: #02040a; color: white; height: 100vh; display: flex; justify-content: center; align-items: center; overflow: hidden; font-family: 'Inter', sans-serif; background: radial-gradient(circle at center, #0a1128 0%, #000000 100%); }
+        
+        /* Glassmorphism Container */
+        .game-container { position: relative; width: 100%; max-width: 1000px; height: 100vh; max-height: 850px; display: flex; background: rgba(10, 15, 35, 0.7); backdrop-filter: blur(15px); border: 2px solid #f1c40f; border-radius: 20px; overflow: hidden; box-shadow: 0 0 50px rgba(241, 196, 15, 0.2); }
+        
+        /* Main Play Area */
+        .main-area { flex: 1; display: flex; flex-direction: column; padding: 20px; position: relative; }
+        
+        /* Top Bar */
+        .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .quit-btn { background: rgba(231, 76, 60, 0.2); color: #e74c3c; border: 1px solid #e74c3c; padding: 8px 20px; border-radius: 20px; font-weight: 600; cursor: pointer; transition: 0.3s; }
+        .quit-btn:hover { background: #e74c3c; color: white; }
+        
+        .timer-box { position: relative; width: 70px; height: 70px; display: flex; justify-content: center; align-items: center; font-family: 'Teko', sans-serif; font-size: 36px; font-weight: 700; color: #f1c40f; border: 3px solid #f1c40f; border-radius: 50%; box-shadow: 0 0 20px rgba(241, 196, 15, 0.4); }
+        .timer-box.warning { color: #e74c3c; border-color: #e74c3c; animation: pulseRed 0.5s infinite alternate; }
+        @keyframes pulseRed { from { transform: scale(1); } to { transform: scale(1.1); } }
 
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
-        body { background: var(--bg-main); color: var(--text-main); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-        
-        /* HEADER */
-        .header { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; background: var(--bg-card); border-bottom: 1px solid var(--bg-hover); z-index: 100; }
-        .logo { font-size: 20px; font-weight: 700; color: var(--primary); display: flex; align-items: center; gap: 8px; }
-        .tag { font-size: 10px; background: var(--primary); color: white; padding: 2px 6px; border-radius: 4px; }
-        
-        .wallet-info { display: flex; gap: 20px; }
-        .w-item { display: flex; flex-direction: column; align-items: flex-end; }
-        .w-item .lbl { font-size: 11px; color: var(--text-muted); }
-        .w-item .val { font-size: 16px; font-weight: 600; }
-        .text-green { color: var(--green) !important; }
-        .text-red { color: var(--red) !important; }
+        /* Lifelines */
+        .lifelines { display: flex; gap: 15px; margin-bottom: 20px; }
+        .lifeline-btn { width: 60px; height: 60px; border-radius: 50%; background: rgba(255,255,255,0.05); border: 2px solid #3498db; color: #3498db; font-size: 20px; font-weight: bold; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; transition: 0.3s; }
+        .lifeline-btn span { font-size: 12px; color: #f1c40f; }
+        .lifeline-btn:hover { background: rgba(52, 152, 219, 0.2); transform: translateY(-3px); box-shadow: 0 5px 15px rgba(52,152,219,0.4); }
+        .lifeline-btn:disabled { opacity: 0.3; pointer-events: none; border-color: #555; color: #555; }
+        .lifeline-btn.flip { border-color: #9b59b6; color: #9b59b6; }
+        .lifeline-btn.flip:hover { background: rgba(155, 89, 182, 0.2); }
 
-        /* MAIN LAYOUT */
-        .main-container { display: flex; flex: 1; overflow: hidden; }
+        /* Quiz Area */
+        .quiz-area { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+        .question-box { background: linear-gradient(90deg, rgba(0,0,0,0.6), rgba(26, 42, 108, 0.6), rgba(0,0,0,0.6)); border: 2px solid #f1c40f; border-radius: 50px; padding: 30px; text-align: center; font-family: 'Teko', sans-serif; font-size: 28px; margin-bottom: 30px; box-shadow: 0 0 30px rgba(241, 196, 15, 0.2); }
         
-        /* TABS */
-        .tabs { display: flex; background: var(--bg-card); border-bottom: 1px solid var(--bg-hover); }
-        .tab { flex: 1; text-align: center; padding: 12px; cursor: pointer; font-size: 14px; font-weight: 500; color: var(--text-muted); border-bottom: 2px solid transparent; }
-        .tab.active { color: var(--primary); border-bottom: 2px solid var(--primary); background: rgba(59, 130, 246, 0.1); }
-        
-        .content-area { flex: 1; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+        .options { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+        .option { background: rgba(255,255,255,0.03); border: 2px solid #444; border-radius: 40px; padding: 15px 20px; font-size: 20px; cursor: pointer; display: flex; align-items: center; transition: 0.3s; font-family: 'Teko', sans-serif; }
+        .option:hover { border-color: #f1c40f; background: rgba(241, 196, 15, 0.1); transform: scale(1.02); }
+        .option span { color: #f1c40f; margin-right: 15px; font-weight: 700; font-size: 24px; }
+        .option.correct { background: #2ecc71 !important; border-color: #fff; color: #000; box-shadow: 0 0 30px #2ecc71; }
+        .option.wrong { background: #e74c3c !important; border-color: #fff; color: #fff; box-shadow: 0 0 30px #e74c3c; }
+        .option.hidden { visibility: hidden; opacity: 0; }
 
-        /* DASHBOARD */
-        #dashboard-view { padding: 15px; overflow-y: auto; height: 100%; }
-        .indices { display: flex; gap: 15px; margin-bottom: 20px; }
-        .index-card { flex: 1; background: var(--bg-card); border: 1px solid var(--bg-hover); border-radius: 12px; padding: 15px; cursor: pointer; }
-        .index-card:hover { border-color: var(--primary); }
-        .index-card h4 { font-size: 14px; color: var(--text-muted); margin-bottom: 8px; }
-        .index-card h2 { font-size: 22px; font-weight: 700; }
-        
-        .stock-list { display: flex; flex-direction: column; gap: 10px; }
-        .stock-item { display: flex; justify-content: space-between; align-items: center; background: var(--bg-card); padding: 15px; border-radius: 10px; border: 1px solid var(--bg-hover); cursor: pointer; }
-        .stock-item:hover { background: var(--bg-hover); }
-        .stock-details h3 { font-size: 15px; }
-        .stock-price h3 { font-size: 15px; }
+        /* Money Ladder */
+        .money-ladder { width: 220px; background: rgba(0,0,0,0.5); border-left: 1px solid rgba(241, 196, 15, 0.3); padding: 15px; display: flex; flex-direction: column-reverse; justify-content: flex-start; overflow-y: auto; }
+        .ladder-item { display: flex; justify-content: space-between; padding: 6px 10px; color: #666; font-family: 'Teko', sans-serif; font-size: 18px; border-radius: 5px; margin-bottom: 2px; }
+        .ladder-item.active { background: #f1c40f; color: #000; font-weight: bold; transform: scale(1.05); box-shadow: 0 0 15px #f1c40f; }
+        .ladder-item.milestone { color: #2ecc71; }
+        .ladder-item.milestone.active { background: #2ecc71; color: #000; }
 
-        /* CHART VIEW */
-        #chart-view { display: none; flex-direction: column; height: 100%; background: var(--bg-main); }
-        .chart-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 15px; background: var(--bg-card); border-bottom: 1px solid var(--bg-hover); }
-        .back-btn { background: none; border: none; color: var(--text-main); font-size: 20px; cursor: pointer; }
-        
-        .toolbar { display: flex; gap: 10px; padding: 10px 15px; background: var(--bg-card); border-bottom: 1px solid var(--bg-hover); }
-        .btn-group { display: flex; gap: 5px; }
-        .btn { padding: 6px 12px; border: 1px solid var(--bg-hover); background: var(--bg-main); color: var(--text-muted); border-radius: 6px; cursor: pointer; font-size: 12px; }
-        .btn.active { background: var(--primary); color: white; border-color: var(--primary); }
-        
-        /* PURE CANVAS CHART */
-        .canvas-container { flex: 1; position: relative; width: 100%; min-height: 350px; background: #0f172a; }
-        #tradeCanvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
+        /* Overlays (Menus) */
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); backdrop-filter: blur(10px); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; text-align: center; }
+        .overlay h1 { font-family: 'Teko', sans-serif; font-size: 60px; color: #f1c40f; margin-bottom: 10px; text-shadow: 0 0 30px #f1c40f; }
+        .overlay p { font-size: 20px; color: #aaa; margin-bottom: 30px; }
+        .btn { background: linear-gradient(45deg, #f1c40f, #f39c12); color: #000; border: none; padding: 15px 40px; font-size: 22px; font-family: 'Teko', sans-serif; font-weight: 700; border-radius: 30px; cursor: pointer; box-shadow: 0 5px 20px rgba(241, 196, 15, 0.4); transition: 0.3s; margin: 10px; }
+        .btn:hover { transform: translateY(-3px); box-shadow: 0 8px 25px rgba(241, 196, 15, 0.6); }
+        .btn:disabled { background: #444; color: #888; box-shadow: none; transform: none; cursor: not-allowed; }
 
-        /* TRADE PANEL */
-        .trade-panel { width: 320px; background: var(--bg-card); border-left: 1px solid var(--bg-hover); display: flex; flex-direction: column; overflow-y: auto; }
-        .panel-section { padding: 15px; border-bottom: 1px solid var(--bg-hover); }
-        .panel-title { font-size: 13px; color: var(--text-muted); margin-bottom: 12px; text-transform: uppercase; }
-        
-        .input-group { margin-bottom: 12px; }
-        .input-group label { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
-        .input-group input { width: 100%; padding: 10px; background: var(--bg-main); border: 1px solid var(--bg-hover); color: var(--text-main); border-radius: 8px; }
-        
-        .action-btns { display: flex; gap: 10px; }
-        .btn-action { flex: 1; padding: 12px; border: none; border-radius: 8px; font-weight: 700; font-size: 15px; color: white; cursor: pointer; }
-        .btn-buy { background: var(--green); }
-        .btn-sell { background: var(--red); }
-
-        /* POSITIONS */
-        .pos-card { background: var(--bg-main); border: 1px solid var(--bg-hover); padding: 12px; border-radius: 8px; margin-bottom: 10px; }
-        .pos-header { display: flex; justify-content: space-between; font-weight: 600; font-size: 14px; }
-        .btn-close { width: 100%; background: rgba(239, 68, 68, 0.1); border: 1px solid var(--red); color: var(--red); padding: 8px; border-radius: 6px; font-weight: 600; font-size: 12px; cursor: pointer; margin-top: 8px;}
-
-        /* MODAL */
-        .modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); display: none; justify-content: center; align-items: center; z-index: 1000; }
-        .modal-content { background: var(--bg-card); width: 90%; max-width: 400px; padding: 25px; border-radius: 16px; text-align: center; border: 1px solid var(--primary); }
-        .modal-content h2 { color: var(--primary); margin-bottom: 15px; }
-        .simulation-result { background: var(--bg-main); padding: 15px; border-radius: 8px; margin-bottom: 20px; }
-        .close-modal-btn { background: var(--bg-hover); color: white; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; width: 100%; }
+        /* Ads Overlay */
+        #adScreen { display: none; background: #000; z-index: 200; }
+        .ad-timer { font-family: 'Teko', sans-serif; font-size: 80px; color: #fff; margin: 20px 0; }
 
         @media (max-width: 768px) {
-            .main-container { flex-direction: column; }
-            .trade-panel { width: 100%; height: 45%; border-left: none; border-top: 1px solid var(--bg-hover); }
-            #chart-view { height: 55%; }
+            .money-ladder { display: none; }
+            .options { grid-template-columns: 1fr; }
+            .overlay h1 { font-size: 40px; }
         }
     </style>
 </head>
 <body>
 
-    <div class="header">
-        <div class="logo">Groww Pro <span class="tag">Paper</span></div>
-        <div class="wallet-info">
-            <div class="w-item"><span class="lbl">Wallet</span><span class="val" id="wallet-balance">₹10,00,000</span></div>
-            <div class="w-item"><span class="lbl">Live P&L</span><span class="val text-green" id="live-pnl">₹0.00</span></div>
+    <div class="game-container">
+        
+        <!-- 1. Start Menu -->
+        <div class="overlay" id="startScreen">
+            <h1>KBC Pro Max</h1>
+            <p>Experience the Ultimate Quiz Challenge</p>
+            <button class="btn" onclick="startGame()">START GAME</button>
+            <div style="margin-top: 20px; display: flex; gap: 15px;">
+                <button class="btn" style="font-size: 16px; padding: 10px 20px; background: transparent; border: 1px solid #e67e22; color: #e67e22;" onclick="watchAd('coins')">Watch Ad (+200 Coins)</button>
+                <button class="btn" style="font-size: 16px; padding: 10px 20px; background: transparent; border: 1px solid #3498db; color: #3498db;" onclick="watchAd('lifeline')">Watch Ad (+1 Lifeline)</button>
+            </div>
+            <p style="margin-top: 20px; font-size: 14px;">Coins: <span id="menuCoins" style="color:#f1c40f; font-weight:bold;">0</span> | Tickets: <span id="menuTickets" style="color:#f1c40f; font-weight:bold;">0</span></p>
         </div>
-    </div>
 
-    <div class="tabs">
-        <div class="tab active" onclick="switchTab('dashboard')">Explore</div>
-        <div class="tab" onclick="switchTab('fno')">F&O</div>
-    </div>
-
-    <div class="main-container">
-        <div class="content-area">
-            <!-- DASHBOARD -->
-            <div id="dashboard-view">
-                <div class="indices">
-                    <div class="index-card" onclick="openChart('NIFTY 50', 22000)">
-                        <h4>NIFTY 50</h4><h2>22,000.00</h2>
-                    </div>
-                    <div class="index-card" onclick="openChart('SENSEX', 73000)">
-                        <h4>SENSEX</h4><h2>73,000.00</h2>
-                    </div>
-                </div>
-                <h3 style="font-size: 16px; margin-bottom: 15px; color: var(--text-muted);">Top 20 Companies</h3>
-                <div class="stock-list" id="stock-list"></div>
+        <!-- 2. Main Game Area -->
+        <div class="main-area hidden" id="mainGameArea">
+            <div class="top-bar">
+                <button class="quit-btn" onclick="quitGame()">Quit</button>
+                <div class="timer-box" id="timerDisplay">45</div>
             </div>
 
-            <!-- F&O -->
-            <div id="fno-view" style="display: none; padding: 15px;">
-                <h3 style="font-size: 16px; margin-bottom: 15px; color: var(--text-muted);">NIFTY Futures & Options</h3>
-                <div id="fno-list" style="display: flex; flex-direction: column; gap: 10px;"></div>
+            <div class="lifelines">
+                <button class="lifeline-btn" id="ll5050" onclick="useLifeline('5050')">50:50 <span id="count5050">0</span></button>
+                <button class="lifeline-btn" id="llAudience" onclick="useLifeline('audience')">👥 <span id="countAudience">0</span></button>
+                <button class="lifeline-btn" id="llPhone" onclick="useLifeline('phone')">📞 <span id="countPhone">0</span></button>
+                <button class="lifeline-btn flip" id="llFlip" onclick="useLifeline('flip')">🔄 <span id="countFlip">0</span></button>
             </div>
 
-            <!-- CHART VIEW -->
-            <div id="chart-view">
-                <div class="chart-header">
-                    <button class="back-btn" onclick="closeChart()">←</button>
-                    <h2 id="chart-title" style="font-size: 16px;">NIFTY 50</h2>
-                    <button class="btn" onclick="showSimulation()" style="background: var(--green); color: white; border: none;">Simulate ₹5000</button>
-                </div>
-                <div class="toolbar">
-                    <div class="btn-group">
-                        <button class="btn active" onclick="toggleChartType('candle', this)">Candles</button>
-                        <button class="btn" onclick="toggleChartType('line', this)">Line</button>
-                    </div>
-                </div>
-                <div class="canvas-container" id="canvas-container">
-                    <canvas id="tradeCanvas"></canvas>
-                </div>
+            <div class="quiz-area">
+                <div class="question-box" id="questionText">Loading...</div>
+                <div class="options" id="optionsContainer"></div>
             </div>
         </div>
 
-        <!-- TRADE PANEL -->
-        <div class="trade-panel">
-            <div class="panel-section">
-                <div class="panel-title">Place Order</div>
-                <div class="input-group"><label>Quantity</label><input type="number" id="trade-qty" value="10"></div>
-                <div class="input-group"><label>Note</label><input type="text" id="trade-note" placeholder="Why trade?"></div>
-                <div class="action-btns">
-                    <button class="btn-action btn-buy" onclick="placeOrder('BUY')">BUY</button>
-                    <button class="btn-action btn-sell" onclick="placeOrder('SELL')">SELL</button>
-                </div>
-            </div>
-            <div class="panel-section" style="flex: 1;">
-                <div class="panel-title">Open Positions</div>
-                <div id="open-positions"><div style="text-align: center; color: var(--text-muted); font-size: 13px; margin-top: 20px;">No open positions</div></div>
-            </div>
-        </div>
-    </div>
+        <!-- Money Ladder -->
+        <div class="money-ladder hidden" id="moneyLadder"></div>
 
-    <!-- MODAL -->
-    <div class="modal-overlay" id="simulation-modal">
-        <div class="modal-content">
-            <h2>Profit Simulation</h2>
-            <p style="color: var(--text-muted); font-size: 14px; margin-bottom: 15px;">If you had invested ₹5,000 at the start...</p>
-            <div class="simulation-result">
-                <h3 id="sim-profit" class="text-green">+ ₹0.00</h3>
-                <p id="sim-percent" style="font-size: 14px; font-weight: 600;">(0.00%)</p>
-            </div>
-            <button class="close-modal-btn" onclick="closeModal()">Close</button>
+        <!-- 3. Game Over Screen -->
+        <div class="overlay hidden" id="gameOverScreen">
+            <h1 style="color: #e74c3c; text-shadow: 0 0 30px #e74c3c;">GAME OVER</h1>
+            <p>You won: <span id="finalAmount" style="color:#2ecc71; font-size:30px; font-weight:bold;">₹0</span></p>
+            <button class="btn" onclick="location.reload()">Play Again</button>
         </div>
+
+        <!-- 4. In-App Ad Screen -->
+        <div class="overlay" id="adScreen">
+            <h1 style="color:#fff;">Advertisement</h1>
+            <div class="ad-timer" id="adTimer">15</div>
+            <button class="btn" id="claimAdBtn" style="display: none;" onclick="claimReward()">Claim Reward</button>
+        </div>
+
     </div>
 
     <script>
-        // --- DATA ---
-        const companies = [
-            { name: "Reliance", price: 2950 }, { name: "TCS", price: 3850 },
-            { name: "HDFC Bank", price: 1500 }, { name: "ICICI Bank", price: 1120 },
-            { name: "Infosys", price: 1620 }, { name: "Bharti Airtel", price: 1230 },
-            { name: "SBI", price: 810 }, { name: "ITC", price: 435 },
-            { name: "L&T", price: 3550 }, { name: "Kotak Bank", price: 1720 },
-            { name: "Maruti Suzuki", price: 10500 }, { name: "Tata Motors", price: 950 },
-            { name: "Titan", price: 3350 }, { name: "Sun Pharma", price: 1450 },
-            { name: "Bajaj Finance", price: 7100 }, { name: "HCL Tech", price: 1420 },
-            { name: "Axis Bank", price: 1100 }, { name: "Hindustan Unilever", price: 2450 },
-            { name: "LIC", price: 920 }, { name: "Power Grid", price: 280 }
-        ];
-
-        let state = { balance: 1000000, positions: [] };
-        let currentSymbol = "NIFTY 50", currentPrice = 22000;
-        let chartData = [];
-        let chartType = 'candle';
-        let isChartOpen = false;
-
-        // --- CANVAS SETUP ---
-        const canvas = document.getElementById('tradeCanvas');
-        const ctx = canvas.getContext('2d');
-        const container = document.getElementById('canvas-container');
-
-        function resizeCanvas() {
-            if(!container.clientWidth || !container.clientHeight) return;
-            // High-DPI rendering
-            const dpr = window.devicePixelRatio || 1;
-            canvas.width = container.clientWidth * dpr;
-            canvas.height = container.clientHeight * dpr;
-            ctx.scale(dpr, dpr);
-            if(isChartOpen) drawChart();
+        // --- AUDIO ENGINE (Web Audio API) ---
+        let audioCtx;
+        function initAudio() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         }
-        window.addEventListener('resize', resizeCanvas);
+        function playSound(type) {
+            if(!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
 
-        // --- INIT DASHBOARD ---
-        function initDashboard() {
-            const list = document.getElementById('stock-list');
-            companies.forEach(c => {
-                let div = document.createElement('div');
-                div.className = 'stock-item';
-                div.onclick = () => openChart(c.name, c.price);
-                div.innerHTML = `<div class="stock-details"><h3>${c.name}</h3></div><div class="stock-price"><h3>₹${c.price.toFixed(2)}</h3></div>`;
-                list.appendChild(div);
-            });
-            updateWalletUI();
-        }
-
-        // --- INIT F&O ---
-        function initFNO() {
-            const list = document.getElementById('fno-list');
-            [21900, 21950, 22000, 22050, 22100].forEach(s => {
-                let div = document.createElement('div');
-                div.className = 'stock-item';
-                div.innerHTML = `<div class="stock-details"><h3>NIFTY ${s} CE</h3></div><div class="stock-price"><h3>₹${(Math.random()*100+50).toFixed(2)}</h3></div>`;
-                list.appendChild(div);
-            });
-        }
-
-        // --- CHART LOGIC ---
-        function generateData(count, startPrice) {
-            let data = [];
-            let price = startPrice;
-            for(let i=0; i<count; i++) {
-                let open = price;
-                let close = price + (Math.random() - 0.48) * (startPrice * 0.01);
-                let high = Math.max(open, close) + Math.random() * (startPrice * 0.005);
-                let low = Math.min(open, close) - Math.random() * (startPrice * 0.005);
-                data.push({ open, high, low, close });
-                price = close;
+            if(type === 'tick') {
+                osc.type = 'square';
+                osc.frequency.value = 800;
+                gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+            } else if(type === 'correct') {
+                osc.type = 'sine';
+                osc.frequency.value = 600;
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.5);
+            } else if(type === 'wrong') {
+                osc.type = 'sawtooth';
+                osc.frequency.value = 150;
+                gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.5);
             }
-            return data;
         }
 
-        function openChart(name, basePrice) {
-            currentSymbol = name;
-            document.getElementById('chart-title').innerText = name;
-            document.getElementById('dashboard-view').style.display = 'none';
-            document.getElementById('fno-view').style.display = 'none';
-            document.getElementById('chart-view').style.display = 'flex';
-            
-            isChartOpen = true;
-            chartData = generateData(60, basePrice);
-            currentPrice = chartData[chartData.length - 1].close;
+        // --- GAME LOGIC ---
+        const user = "player1";
+        let currentQ = 0;
+        let gameQuestions = [];
+        let timeLeft = 45;
+        let timerInterval;
+        let userData = {};
+        let adAction = "";
+        let adInterval;
 
-            // Resize after display block
-            setTimeout(() => { resizeCanvas(); drawChart(); }, 10);
+        const prizes = ["₹ 1,000", "₹ 5,000", "₹ 10,000", "₹ 50,000", "₹ 1 Lakh", "₹ 5 Lakh", "₹ 10 Lakh", "₹ 50 Lakh", "₹ 1 CRORE"];
+
+        function fetchData() {
+            return fetch('/api/get_data/' + user).then(r => r.json()).then(data => {
+                userData = data;
+                if(document.getElementById('menuCoins')) {
+                    document.getElementById('menuCoins').innerText = data.coins;
+                    document.getElementById('menuTickets').innerText = data.tickets;
+                    document.getElementById('count5050').innerText = data.lifelines['5050'];
+                    document.getElementById('countAudience').innerText = data.lifelines['audience'];
+                    document.getElementById('countPhone').innerText = data.lifelines['phone'];
+                    document.getElementById('countFlip').innerText = data.lifelines['flip'];
+                }
+            });
         }
 
-        function closeChart() {
-            isChartOpen = false;
-            document.getElementById('chart-view').style.display = 'none';
-            document.getElementById('dashboard-view').style.display = 'block';
+        async function startGame() {
+            initAudio();
+            await fetchData();
+            let res = await fetch('/api/start', {method: 'POST'});
+            let data = await res.json();
+            
+            gameQuestions = data.questions;
+            currentQ = 0;
+
+            document.getElementById('startScreen').classList.add('hidden');
+            document.getElementById('mainGameArea').classList.remove('hidden');
+            document.getElementById('moneyLadder').classList.remove('hidden');
+            
+            buildLadder();
+            loadQuestion();
         }
 
-        function toggleChartType(type, btn) {
-            document.querySelectorAll('.toolbar .btn').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            chartType = type;
-            drawChart();
+        function buildLadder() {
+            let ladder = document.getElementById('moneyLadder');
+            ladder.innerHTML = "";
+            prizes.forEach((p, i) => {
+                let div = document.createElement('div');
+                div.className = "ladder-item";
+                if(i === prizes.length - 1) div.classList.add('milestone');
+                div.innerHTML = `<span>${i+1}</span> <span>${p}</span>`;
+                div.id = "ladder-" + i;
+                ladder.appendChild(div);
+            });
         }
 
-        // --- PURE CANVAS DRAWING ---
-        function drawChart() {
-            if(!canvas || !ctx || chartData.length === 0) return;
+        function loadQuestion() {
+            if(currentQ >= prizes.length) { winGame(); return; }
             
-            const w = canvas.width / (window.devicePixelRatio || 1);
-            const h = canvas.height / (window.devicePixelRatio || 1);
-            
-            ctx.clearRect(0, 0, w, h);
-            
-            let padding = 40;
-            let chartW = w - padding;
-            let chartH = h - padding * 2;
+            document.querySelectorAll('.ladder-item').forEach(el => el.classList.remove('active'));
+            document.getElementById(`ladder-${currentQ}`).classList.add('active');
 
-            // Find Min/Max
-            let minP = Math.min(...chartData.map(d => d.low));
-            let maxP = Math.max(...chartData.map(d => d.high));
-            let range = maxP - minP;
-            if(range === 0) range = 1;
-
-            // Draw Grid & Y-Axis
-            ctx.strokeStyle = '#1e293b';
-            ctx.fillStyle = '#94a3b8';
-            ctx.font = '12px Inter';
-            ctx.lineWidth = 1;
+            let q = gameQuestions[currentQ];
+            document.getElementById('questionText').innerText = q.q;
             
-            for(let i=0; i<=4; i++) {
-                let y = padding + (i * chartH / 4);
-                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(chartW, y); ctx.stroke();
-                ctx.fillText((maxP - i * range / 4).toFixed(2), chartW + 5, y + 4);
-            }
-
-            // Draw Candle or Line
-            let cw = chartW / chartData.length;
+            let optCont = document.getElementById('optionsContainer');
+            optCont.innerHTML = "";
             
-            if(chartType === 'candle') {
-                chartData.forEach((d, i) => {
-                    let x = i * cw + cw / 2;
-                    let yO = padding + chartH - ((d.open - minP) / range) * chartH;
-                    let yC = padding + chartH - ((d.close - minP) / range) * chartH;
-                    let yH = padding + chartH - ((d.high - minP) / range) * chartH;
-                    let yL = padding + chartH - ((d.low - minP) / range) * chartH;
+            const letters = ["A", "B", "C", "D"];
+            q.options.forEach((opt, i) => {
+                let div = document.createElement('div');
+                div.className = "option";
+                div.id = "opt-" + i;
+                div.innerHTML = `<span>${letters[i]}</span> ${opt}`;
+                div.onclick = () => checkAnswer(i, div);
+                optCont.appendChild(div);
+            });
 
-                    let color = d.close >= d.open ? '#10b981' : '#ef4444';
-                    
-                    // Wick
-                    ctx.beginPath(); ctx.moveTo(x, yH); ctx.lineTo(x, yL); ctx.strokeStyle = color; ctx.stroke();
-                    
-                    // Body
-                    ctx.fillStyle = color;
-                    let bW = cw * 0.7;
-                    let bH = Math.max(Math.abs(yO - yC), 2);
-                    ctx.fillRect(x - bW/2, Math.min(yO, yC), bW, bH);
-                });
+            timeLeft = 45;
+            document.getElementById('timerDisplay').innerText = timeLeft;
+            document.getElementById('timerDisplay').classList.remove('warning');
+            
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                document.getElementById('timerDisplay').innerText = timeLeft;
+                if(timeLeft <= 10) {
+                    document.getElementById('timerDisplay').classList.add('warning');
+                    playSound('tick');
+                }
+                if(timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    gameOver();
+                }
+            }, 1000);
+        }
+
+        async function checkAnswer(idx, el) {
+            clearInterval(timerInterval);
+            let res = await fetch('/api/check', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({q_idx: currentQ, selected: idx})
+            });
+            let data = await res.json();
+
+            if(data.correct) {
+                el.classList.add('correct');
+                playSound('correct');
+                setTimeout(() => { currentQ++; loadQuestion(); }, 1500);
             } else {
-                ctx.beginPath();
-                ctx.strokeStyle = '#3b82f6';
-                ctx.lineWidth = 2;
-                chartData.forEach((d, i) => {
-                    let x = i * cw + cw / 2;
-                    let y = padding + chartH - ((d.close - minP) / range) * chartH;
-                    if(i === 0) ctx.moveTo(x, y);
-                    else ctx.lineTo(x, y);
-                });
-                ctx.stroke();
+                el.classList.add('wrong');
+                document.getElementById('opt-' + data.correct_idx).classList.add('correct');
+                playSound('wrong');
+                setTimeout(() => { gameOver(); }, 2000);
             }
         }
 
-        // --- LIVE UPDATE ---
-        setInterval(() => {
-            if(!isChartOpen || chartData.length === 0) return;
-            let last = chartData[chartData.length - 1];
-            last.close += (Math.random() - 0.5) * (currentPrice * 0.002);
-            last.high = Math.max(last.high, last.close);
-            last.low = Math.min(last.low, last.close);
-            currentPrice = last.close;
+        async function useLifeline(type) {
+            if(userData.lifelines[type] <= 0) return alert("No lifelines left!");
             
-            drawChart();
-            updatePnl();
-        }, 2000);
-
-        // --- TRADING ---
-        function placeOrder(type) {
-            if(!isChartOpen) return alert("Open a chart first!");
-            let qty = parseFloat(document.getElementById('trade-qty').value);
-            let note = document.getElementById('trade-note').value;
-            if(!qty || !note) return alert("Enter qty and note!");
-
-            state.positions.push({ id: Date.now(), symbol: currentSymbol, type, qty, entry: currentPrice, note });
-            document.getElementById('trade-note').value = "";
-            updatePositionsUI(); updatePnl();
-        }
-
-        function closePosition(id) {
-            let idx = state.positions.findIndex(p => p.id === id);
-            if(idx === -1) return;
-            let p = state.positions[idx];
-            let pnl = (p.type === 'BUY' ? (currentPrice - p.entry) : (p.entry - currentPrice)) * p.qty;
-            state.balance += pnl;
-            state.positions.splice(idx, 1);
-            updateWalletUI(); updatePositionsUI(); updatePnl();
-            alert(`Closed! P&L: ₹${pnl.toFixed(2)}`);
-        }
-
-        function updateWalletUI() { document.getElementById('wallet-balance').innerText = `₹${state.balance.toLocaleString('en-IN')}`; }
-
-        function updatePnl() {
-            let total = 0;
-            state.positions.forEach(p => { total += (p.type === 'BUY' ? (currentPrice - p.entry) : (p.entry - currentPrice)) * p.qty; });
-            let el = document.getElementById('live-pnl');
-            el.innerText = `₹${total.toFixed(2)}`;
-            el.className = "val " + (total >= 0 ? "text-green" : "text-red");
-        }
-
-        function updatePositionsUI() {
-            let container = document.getElementById('open-positions');
-            if(state.positions.length === 0) { container.innerHTML = `<div style="text-align: center; color: var(--text-muted); font-size: 13px; margin-top: 20px;">No open positions</div>`; return; }
-            container.innerHTML = "";
-            state.positions.forEach(p => {
-                let pnl = (p.type === 'BUY' ? (currentPrice - p.entry) : (p.entry - currentPrice)) * p.qty;
-                container.innerHTML += `
-                    <div class="pos-card">
-                        <div class="pos-header"><span class="${p.type === 'BUY' ? 'text-green' : 'text-red'}">${p.type} ${p.qty}</span><span class="${pnl >= 0 ? 'text-green' : 'text-red'}">₹${pnl.toFixed(2)}</span></div>
-                        <div style="font-size: 12px; color: var(--text-muted);">${p.symbol} @ ₹${p.entry.toFixed(2)}</div>
-                        <button class="btn-close" onclick="closePosition(${p.id})">Close</button>
-                    </div>`;
+            let res = await fetch('/api/lifeline', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({type: type, q_idx: currentQ})
             });
-        }
-
-        // --- MODAL ---
-        function showSimulation() {
-            if(!isChartOpen || chartData.length < 2) return;
-            let start = chartData[0].close, end = chartData[chartData.length-1].close;
-            let shares = 5000 / start;
-            let profit = (shares * end) - 5000;
-            let percent = (profit / 5000) * 100;
+            let data = await res.json();
             
-            let el = document.getElementById('sim-profit'), pel = document.getElementById('sim-percent');
-            el.innerText = (profit >= 0 ? "+ ₹" : "- ₹") + Math.abs(profit).toFixed(2);
-            el.className = profit >= 0 ? "text-green" : "text-red";
-            pel.innerText = `(${percent >= 0 ? "+" : ""}${percent.toFixed(2)}%)`;
-            pel.style.color = profit >= 0 ? 'var(--green)' : 'var(--red)';
-            document.getElementById('simulation-modal').style.display = 'flex';
-        }
-        function closeModal() { document.getElementById('simulation-modal').style.display = 'none'; }
-        function switchTab(tab) {
-            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-            event.target.classList.add('active');
-            document.getElementById('dashboard-view').style.display = tab === 'dashboard' ? 'block' : 'none';
-            document.getElementById('fno-view').style.display = tab === 'fno' ? 'block' : 'none';
-            document.getElementById('chart-view').style.display = 'none';
+            if(data.status === "success") {
+                fetchData(); // update counts
+                if(type === '5050') {
+                    data.wrong_indices.forEach(idx => {
+                        document.getElementById('opt-' + idx).classList.add('hidden');
+                    });
+                } else if(type === 'audience') {
+                    alert(`Audience says: Option ${data.correct_idx} is correct!`);
+                } else if(type === 'phone') {
+                    alert(`Friend says: It's option ${data.correct_idx}!`);
+                } else if(type === 'flip') {
+                    alert("Question Flipped!");
+                    loadQuestion(); // Reloads with new question (mock logic)
+                }
+            }
         }
 
-        window.onload = () => { initDashboard(); initFNO(); };
+        // --- ADS SYSTEM ---
+        function watchAd(action) {
+            adAction = action;
+            initAudio();
+            
+            // Open Adsterra Link
+            window.open("https://asiafilm.org/4/23852721a9ede5c4d23ead1ed92dadc3", "_blank");
+            
+            document.getElementById('adScreen').style.display = "flex";
+            document.getElementById('claimAdBtn').style.display = "none";
+            
+            let t = 15;
+            document.getElementById('adTimer').innerText = t;
+            
+            clearInterval(adInterval);
+            adInterval = setInterval(() => {
+                t--;
+                document.getElementById('adTimer').innerText = t;
+                if(t <= 0) {
+                    clearInterval(adInterval);
+                    document.getElementById('claimAdBtn').style.display = "block";
+                }
+            }, 1000);
+        }
+
+        async function claimReward() {
+            document.getElementById('adScreen').style.display = "none";
+            let endpoint = adAction === 'coins' ? '/api/reward_coins' : '/api/reward_lifeline';
+            await fetch(endpoint, {method: 'POST'});
+            fetchData();
+            alert("Reward Claimed!");
+        }
+
+        // --- GAME OVER / WIN ---
+        function gameOver() {
+            clearInterval(timerInterval);
+            document.getElementById('mainGameArea').classList.add('hidden');
+            document.getElementById('moneyLadder').classList.add('hidden');
+            document.getElementById('gameOverScreen').classList.remove('hidden');
+            
+            let won = currentQ === 0 ? "₹ 0" : prizes[currentQ - 1];
+            document.getElementById('finalAmount').innerText = won;
+        }
+
+        function winGame() {
+            clearInterval(timerInterval);
+            alert("🏆 YOU WON ₹1 CRORE!");
+            gameOver();
+        }
+
+        function quitGame() {
+            if(confirm("Are you sure you want to quit?")) {
+                gameOver();
+            }
+        }
+
+        window.onload = fetchData;
     </script>
 </body>
 </html>
 """
 
+# --- BACKEND ROUTES ---
 @app.route('/')
-def home(): return render_template_string(HTML_CODE)
+def home():
+    return render_template_string(HTML_CODE)
+
+@app.route('/api/get_data/<username>', methods=['GET'])
+def get_data(username):
+    if username in users: return jsonify(users[username])
+    return jsonify({"status": "error"})
+
+@app.route('/api/start', methods=['POST'])
+def start():
+    global active_answers
+    qs = prepare_questions(9) # 9 questions for the ladder
+    
+    # Store correct answers securely on server
+    active_answers = {i: q['ans'] for i, q in enumerate(qs)}
+    
+    # Send questions without answers to frontend
+    clean_qs = [{"q": q["q"], "options": q["options"]} for q in qs]
+    return jsonify({"status": "success", "questions": clean_qs})
+
+@app.route('/api/check', methods=['POST'])
+def check():
+    data = request.json
+    q_idx = data.get('q_idx')
+    selected = data.get('selected')
+    
+    if q_idx in active_answers:
+        correct_idx = active_answers[q_idx]
+        return jsonify({
+            "correct": selected == correct_idx,
+            "correct_idx": correct_idx
+        })
+    return jsonify({"status": "error"})
+
+@app.route('/api/lifeline', methods=['POST'])
+def lifeline():
+    data = request.json
+    q_type = data.get('type')
+    q_idx = data.get('q_idx')
+    
+    if users["player1"]["lifelines"][q_type] > 0:
+        users["player1"]["lifelines"][q_type] -= 1
+        correct_idx = active_answers.get(q_idx, 0)
+        
+        # Return mock data for UI updates
+        wrong_indices = [i for i in range(4) if i != correct_idx][:2]
+        return jsonify({"status": "success", "correct_idx": correct_idx, "wrong_indices": wrong_indices})
+    return jsonify({"status": "error"})
+
+@app.route('/api/reward_coins', methods=['POST'])
+def reward_coins():
+    users["player1"]["coins"] += 200
+    return jsonify({"status": "success"})
+
+@app.route('/api/reward_lifeline', methods=['POST'])
+def reward_lifeline():
+    import random
+    life = random.choice(["5050", "audience", "phone", "flip"])
+    users["player1"]["lifelines"][life] += 1
+    return jsonify({"status": "success"})
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=True)
