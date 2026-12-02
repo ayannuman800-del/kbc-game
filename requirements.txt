@@ -1,4 +1,3 @@
 Flask
-flask-cors
 gunicorn
-google-generativeai
+flask-cors
