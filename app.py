@@ -3,18 +3,14 @@ import random
 
 app = Flask(__name__)
 
-# --- IN-MEMORY DATABASE (Fast & Zero-Error) ---
+# --- IN-MEMORY DATABASE ---
 users = {
-    "player1": {
-        "coins": 500, 
-        "tickets": 1, 
-        "lifelines": {"5050": 1, "audience": 1, "phone": 1, "flip": 1}
-    }
+    "player1": {"coins": 500, "tickets": 1, "lifelines": {"5050": 1, "audience": 1, "phone": 1, "flip": 1}}
 }
 
 active_answers = {}
 
-# --- 100+ REAL QUESTIONS BANK ---
+# --- QUESTIONS BANK ---
 REAL_QUESTIONS = [
     {"q": "Bharat ki rajdhani kya hai?", "correct": "New Delhi", "wrong": ["Mumbai", "Kolkata", "Chennai"]},
     {"q": "Sabse bada mahasagar kaunsa hai?", "correct": "Pacific Ocean", "wrong": ["Atlantic Ocean", "Indian Ocean", "Arctic Ocean"]},
@@ -40,14 +36,12 @@ REAL_QUESTIONS = [
 
 def prepare_questions(num=9):
     pool = []
-    # Add real questions
     for q_data in REAL_QUESTIONS:
         opts = [q_data['correct']] + q_data['wrong']
         random.shuffle(opts)
         ans_idx = opts.index(q_data['correct'])
         pool.append({"q": q_data['q'], "options": opts, "ans": ans_idx})
         
-    # Add dynamic math questions to ensure enough questions
     for _ in range(10):
         a, b = random.randint(10, 99), random.randint(10, 99)
         ans = a + b
@@ -63,19 +57,16 @@ HTML_CODE = """
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>KBC Pro Max - Final Edition</title>
+    <title>KBC Pro Max</title>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Teko:wght@400;600;700&display=swap');
-        
         * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
         body { background: #02040a; color: white; height: 100vh; display: flex; justify-content: center; align-items: center; overflow: hidden; font-family: 'Teko', sans-serif; background: radial-gradient(circle at center, #0a1128 0%, #000000 100%); }
         
         .game-container { position: relative; width: 100%; max-width: 1000px; height: 100vh; max-height: 850px; display: flex; background: rgba(10, 15, 35, 0.85); border: 2px solid #f1c40f; border-radius: 20px; overflow: hidden; box-shadow: 0 0 60px rgba(241, 196, 15, 0.2); }
-        
-        /* Main Area */
         .main-area { flex: 1; display: flex; flex-direction: column; padding: 20px; position: relative; }
-        
         .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        
         .quit-btn { background: rgba(231, 76, 60, 0.2); color: #e74c3c; border: 1px solid #e74c3c; padding: 8px 20px; border-radius: 20px; font-size: 20px; cursor: pointer; transition: 0.3s; font-weight: 600; }
         .quit-btn:hover { background: #e74c3c; color: white; }
         
@@ -83,7 +74,6 @@ HTML_CODE = """
         .timer-box.warning { color: #e74c3c; border-color: #e74c3c; animation: pulseRed 0.5s infinite alternate; }
         @keyframes pulseRed { from { transform: scale(1); } to { transform: scale(1.1); } }
 
-        /* Lifelines */
         .lifelines { display: flex; gap: 15px; margin-bottom: 20px; }
         .lifeline-btn { width: 60px; height: 60px; border-radius: 50%; background: rgba(255,255,255,0.05); border: 2px solid #3498db; color: #3498db; font-size: 22px; font-weight: bold; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; transition: 0.3s; }
         .lifeline-btn span { font-size: 16px; color: #f1c40f; }
@@ -92,7 +82,6 @@ HTML_CODE = """
         .lifeline-btn.flip { border-color: #9b59b6; color: #9b59b6; }
         .lifeline-btn.flip:hover { background: rgba(155, 89, 182, 0.2); }
 
-        /* Quiz Area */
         .quiz-area { flex: 1; display: flex; flex-direction: column; justify-content: center; }
         .question-box { background: linear-gradient(90deg, rgba(0,0,0,0.8), rgba(26, 42, 108, 0.8), rgba(0,0,0,0.8)); border: 2px solid #f1c40f; border-radius: 50px; padding: 25px; text-align: center; font-size: 28px; margin-bottom: 30px; box-shadow: 0 0 30px rgba(241, 196, 15, 0.3); }
         
@@ -104,14 +93,12 @@ HTML_CODE = """
         .option.wrong { background: #e74c3c !important; border-color: #fff; color: #fff; box-shadow: 0 0 30px #e74c3c; }
         .option.hidden { visibility: hidden; opacity: 0; }
 
-        /* Money Ladder */
         .money-ladder { width: 220px; background: rgba(0,0,0,0.6); border-left: 1px solid rgba(241, 196, 15, 0.3); padding: 15px; display: flex; flex-direction: column-reverse; justify-content: flex-start; overflow-y: auto; }
         .ladder-item { display: flex; justify-content: space-between; padding: 6px 10px; color: #666; font-size: 18px; border-radius: 5px; margin-bottom: 2px; }
         .ladder-item.active { background: #f1c40f; color: #000; font-weight: bold; transform: scale(1.05); box-shadow: 0 0 15px #f1c40f; }
         .ladder-item.milestone { color: #2ecc71; }
         .ladder-item.milestone.active { background: #2ecc71; color: #000; }
 
-        /* Overlays */
         .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; text-align: center; backdrop-filter: blur(10px); }
         .overlay h1 { font-size: 60px; color: #f1c40f; margin-bottom: 10px; text-shadow: 0 0 30px #f1c40f; }
         .overlay p { font-size: 24px; color: #aaa; margin-bottom: 30px; }
@@ -119,7 +106,6 @@ HTML_CODE = """
         .btn:hover { transform: translateY(-3px); box-shadow: 0 8px 25px rgba(241, 196, 15, 0.6); }
         .btn:disabled { background: #444; color: #888; box-shadow: none; cursor: not-allowed; transform: none; }
 
-        /* In-App Ad */
         #adScreen { display: none; background: #000; z-index: 200; }
         .ad-timer { font-size: 80px; color: #fff; margin: 20px 0; }
 
@@ -131,14 +117,11 @@ HTML_CODE = """
     </style>
 </head>
 <body>
-
     <div class="game-container">
-        
-        <!-- 1. Start Menu -->
         <div class="overlay" id="startScreen">
             <h1>KBC Pro Max</h1>
             <p>Ultimate Quiz Challenge</p>
-            <button class="btn" onclick="startGame()">START GAME</button>
+            <button class="btn" id="startBtn" onclick="startGame()">START GAME</button>
             <div style="margin-top: 20px; display: flex; gap: 15px;">
                 <button class="btn" style="font-size: 18px; padding: 10px 20px; background: transparent; border: 1px solid #e67e22; color: #e67e22;" onclick="watchAd('coins')">Watch Ad (+200 Coins)</button>
                 <button class="btn" style="font-size: 18px; padding: 10px 20px; background: transparent; border: 1px solid #3498db; color: #3498db;" onclick="watchAd('lifeline')">Watch Ad (+1 Lifeline)</button>
@@ -146,76 +129,50 @@ HTML_CODE = """
             <p style="margin-top: 20px; font-size: 18px;">Coins: <span id="menuCoins" style="color:#f1c40f; font-weight:bold;">0</span></p>
         </div>
 
-        <!-- 2. Main Game Area -->
         <div class="main-area hidden" id="mainGameArea">
             <div class="top-bar">
                 <button class="quit-btn" onclick="quitGame()">Quit</button>
                 <div class="timer-box" id="timerDisplay">45</div>
             </div>
-
             <div class="lifelines">
                 <button class="lifeline-btn" id="ll5050" onclick="useLifeline('5050')">50:50 <span id="count5050">0</span></button>
                 <button class="lifeline-btn" id="llAudience" onclick="useLifeline('audience')">👥 <span id="countAudience">0</span></button>
                 <button class="lifeline-btn" id="llPhone" onclick="useLifeline('phone')">📞 <span id="countPhone">0</span></button>
                 <button class="lifeline-btn flip" id="llFlip" onclick="useLifeline('flip')">🔄 <span id="countFlip">0</span></button>
             </div>
-
             <div class="quiz-area">
                 <div class="question-box" id="questionText">Loading...</div>
                 <div class="options" id="optionsContainer"></div>
             </div>
         </div>
 
-        <!-- Money Ladder -->
         <div class="money-ladder hidden" id="moneyLadder"></div>
 
-        <!-- 3. Game Over Screen -->
         <div class="overlay hidden" id="gameOverScreen">
             <h1 style="color: #e74c3c; text-shadow: 0 0 30px #e74c3c;">GAME OVER</h1>
             <p>You won: <span id="finalAmount" style="color:#2ecc71; font-size:40px; font-weight:bold;">₹0</span></p>
             <button class="btn" onclick="location.reload()">Play Again</button>
         </div>
 
-        <!-- 4. In-App Ad Screen -->
         <div class="overlay" id="adScreen">
             <h1 style="color:#fff;">Advertisement</h1>
             <div class="ad-timer" id="adTimer">15</div>
             <button class="btn" id="claimAdBtn" style="display: none;" onclick="claimReward()">Claim Reward</button>
         </div>
-
     </div>
 
     <script>
-        // --- AUDIO ENGINE (Zero External Files) ---
         let audioCtx;
-        function initAudio() {
-            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        }
+        function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
         function playSound(type) {
             if(!audioCtx) return;
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
+            const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
             osc.connect(gain); gain.connect(audioCtx.destination);
-
-            if(type === 'tick') {
-                osc.type = 'square'; osc.frequency.value = 800;
-                gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
-                osc.start(); osc.stop(audioCtx.currentTime + 0.1);
-            } else if(type === 'correct') {
-                osc.type = 'sine'; osc.frequency.value = 600;
-                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
-                osc.start(); osc.stop(audioCtx.currentTime + 0.5);
-            } else if(type === 'wrong') {
-                osc.type = 'sawtooth'; osc.frequency.value = 150;
-                gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
-                osc.start(); osc.stop(audioCtx.currentTime + 0.5);
-            }
+            if(type === 'tick') { osc.type = 'square'; osc.frequency.value = 800; gain.gain.setValueAtTime(0.05, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1); osc.start(); osc.stop(audioCtx.currentTime + 0.1); } 
+            else if(type === 'correct') { osc.type = 'sine'; osc.frequency.value = 600; gain.gain.setValueAtTime(0.1, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5); osc.start(); osc.stop(audioCtx.currentTime + 0.5); } 
+            else if(type === 'wrong') { osc.type = 'sawtooth'; osc.frequency.value = 150; gain.gain.setValueAtTime(0.2, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5); osc.start(); osc.stop(audioCtx.currentTime + 0.5); }
         }
 
-        // --- GAME STATE ---
         const user = "player1";
         let currentQ = 0;
         let gameQuestions = [];
@@ -224,6 +181,7 @@ HTML_CODE = """
         let userData = {};
         let adAction = "";
         let adInterval;
+        let canClick = true;
 
         const prizes = ["₹ 1,000", "₹ 5,000", "₹ 10,000", "₹ 50,000", "₹ 1 Lakh", "₹ 5 Lakh", "₹ 10 Lakh", "₹ 50 Lakh", "₹ 1 CRORE"];
 
@@ -231,25 +189,25 @@ HTML_CODE = """
             try {
                 let res = await fetch('/api/get_data/' + user);
                 userData = await res.json();
-                if(document.getElementById('menuCoins')) document.getElementById('menuCoins').innerText = userData.coins;
-                if(document.getElementById('count5050')) {
-                    document.getElementById('count5050').innerText = userData.lifelines['5050'];
-                    document.getElementById('countAudience').innerText = userData.lifelines['audience'];
-                    document.getElementById('countPhone').innerText = userData.lifelines['phone'];
-                    document.getElementById('countFlip').innerText = userData.lifelines['flip'];
-                }
+                document.getElementById('menuCoins').innerText = userData.coins;
+                document.getElementById('count5050').innerText = userData.lifelines['5050'];
+                document.getElementById('countAudience').innerText = userData.lifelines['audience'];
+                document.getElementById('countPhone').innerText = userData.lifelines['phone'];
+                document.getElementById('countFlip').innerText = userData.lifelines['flip'];
             } catch(e) { console.log("Data fetch error"); }
         }
 
         async function startGame() {
             initAudio();
-            await fetchData();
+            let btn = document.getElementById('startBtn');
+            btn.innerText = "Loading...";
+            btn.disabled = true;
             
             try {
                 let res = await fetch('/api/start', {method: 'POST'});
                 let data = await res.json();
                 
-                if(data.status === 'success') {
+                if(data.status === 'success' && data.questions.length > 0) {
                     gameQuestions = data.questions;
                     currentQ = 0;
 
@@ -259,11 +217,16 @@ HTML_CODE = """
                     
                     buildLadder();
                     loadQuestion();
+                    fetchData(); // Fetch in background
                 } else {
-                    alert("Server error. Please try again.");
+                    alert("Server busy. Please try again.");
+                    btn.innerText = "START GAME";
+                    btn.disabled = false;
                 }
             } catch(e) {
                 alert("Connection failed. Please check internet.");
+                btn.innerText = "START GAME";
+                btn.disabled = false;
             }
         }
 
@@ -282,6 +245,7 @@ HTML_CODE = """
 
         function loadQuestion() {
             if(currentQ >= prizes.length) { winGame(); return; }
+            canClick = true;
             
             document.querySelectorAll('.ladder-item').forEach(el => el.classList.remove('active'));
             let currentLadder = document.getElementById(`ladder-${currentQ}`);
@@ -323,7 +287,12 @@ HTML_CODE = """
         }
 
         async function checkAnswer(idx, el) {
+            if (!canClick) return;
+            canClick = false;
             clearInterval(timerInterval);
+            
+            el.style.opacity = "0.5";
+            
             try {
                 let res = await fetch('/api/check', {
                     method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -331,6 +300,7 @@ HTML_CODE = """
                 });
                 let data = await res.json();
 
+                el.style.opacity = "1";
                 if(data.correct) {
                     el.classList.add('correct');
                     playSound('correct');
@@ -341,11 +311,29 @@ HTML_CODE = """
                     playSound('wrong');
                     setTimeout(() => { gameOver(); }, 2000);
                 }
-            } catch(e) { gameOver(); }
+            } catch(e) { 
+                el.style.opacity = "1";
+                alert("Network issue! Please click again.");
+                canClick = true;
+                // Restart timer
+                timerInterval = setInterval(() => {
+                    timeLeft--;
+                    document.getElementById('timerDisplay').innerText = timeLeft;
+                    if(timeLeft <= 10) {
+                        document.getElementById('timerDisplay').classList.add('warning');
+                        playSound('tick');
+                    }
+                    if(timeLeft <= 0) {
+                        clearInterval(timerInterval);
+                        gameOver();
+                    }
+                }, 1000);
+            }
         }
 
         async function useLifeline(type) {
             if(userData.lifelines[type] <= 0) return alert("No lifelines left!");
+            if(!canClick) return;
             
             try {
                 let res = await fetch('/api/lifeline', {
@@ -366,17 +354,19 @@ HTML_CODE = """
                         alert(`Friend says: It's option ${data.correct_idx + 1}!`);
                     } else if(type === 'flip') {
                         alert("Question Flipped!");
-                        loadQuestion(); 
+                        // Reset question
+                        let res = await fetch('/api/start', {method: 'POST'});
+                        let newData = await res.json();
+                        gameQuestions[currentQ] = newData.questions[0];
+                        loadQuestion();
                     }
                 }
             } catch(e) { alert("Lifeline error."); }
         }
 
-        // --- ADS SYSTEM ---
         function watchAd(action) {
             adAction = action;
             initAudio();
-            // Adsterra Link opens here
             window.open("https://asiafilm.org/4/23852721a9ede5c4d23ead1ed92dadc3", "_blank");
             
             document.getElementById('adScreen').style.display = "flex";
@@ -404,7 +394,6 @@ HTML_CODE = """
             alert("Reward Claimed!");
         }
 
-        // --- GAME END ---
         function gameOver() {
             clearInterval(timerInterval);
             document.getElementById('mainGameArea').classList.add('hidden');
@@ -425,14 +414,12 @@ HTML_CODE = """
             if(confirm("Are you sure you want to quit?")) gameOver();
         }
 
-        // Init
         fetchData();
     </script>
 </body>
 </html>
 """
 
-# --- BACKEND API ROUTES ---
 @app.route('/')
 def home():
     return render_template_string(HTML_CODE)
@@ -446,10 +433,7 @@ def get_data(username):
 def start():
     global active_answers
     qs = prepare_questions(9)
-    # Save answers securely on server (F12 Hack-Proof)
     active_answers = {i: q['ans'] for i, q in enumerate(qs)}
-    
-    # Send only questions and options to browser
     clean_qs = [{"q": q["q"], "options": q["options"]} for q in qs]
     return jsonify({"status": "success", "questions": clean_qs})
 
@@ -458,7 +442,6 @@ def check():
     data = request.json
     q_idx = data.get('q_idx')
     selected = data.get('selected')
-    
     if q_idx in active_answers:
         correct_idx = active_answers[q_idx]
         return jsonify({"correct": selected == correct_idx, "correct_idx": correct_idx})
@@ -469,7 +452,6 @@ def lifeline():
     data = request.json
     q_type = data.get('type')
     q_idx = data.get('q_idx')
-    
     if users["player1"]["lifelines"][q_type] > 0:
         users["player1"]["lifelines"][q_type] -= 1
         correct_idx = active_answers.get(q_idx, 0)
